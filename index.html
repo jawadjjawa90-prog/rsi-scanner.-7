@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="ur" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Binance All Coins Fast Scanner 1H</title>
+
+<style>
+*{box-sizing:border-box}
+body{font-family:Arial,Tahoma,sans-serif;background:#0b0e14;color:#eaecef;margin:0;padding:12px}
+.top{background:#181a20;padding:15px;border:1px solid #2b3139;border-radius:9px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+h2{font-size:19px;margin:0}
+#status{font-size:13px;color:#848e9c;margin:8px 0}
+button{background:#fcd535;color:#181a20;border:0;border-radius:6px;padding:12px 18px;font-weight:bold;font-size:15px;cursor:pointer}
+button:disabled{background:#555;cursor:wait}
+.stats{display:flex;gap:15px;flex-wrap:wrap;margin:15px 0;font-size:13px;color:#aaa}
+.stat{background:#181a20;padding:9px 13px;border-radius:6px}
+.progress{height:5px;background:#252a33;margin-top:10px;border-radius:5px;overflow:hidden}
+#bar{height:100%;width:0;background:#fcd535;transition:width .1s}
+.main-layout{display:grid;grid-template-columns:340px minmax(0,1fr);gap:12px;direction:ltr;margin-top:15px;align-items:start}
+.left-panel,.right-panel{background:#181a20;border:1px solid #2b3139;border-radius:8px;overflow:hidden;min-width:0;direction:ltr}
+.panel-title{padding:13px;background:#1e2329;color:#eaecef;font-weight:bold;border-bottom:1px solid #2b3139}
+.coin-list{max-height:680px;overflow-y:auto}
+.coin-item{display:grid;grid-template-columns:1fr 75px 95px;gap:5px;align-items:center;padding:12px 10px;border-bottom:1px solid #252a33;cursor:pointer;font-size:13px;direction:ltr}
+.coin-item:hover{background:#252b35}
+.coin-item.selected{background:#25374a;border-left:3px solid #fcd535}
+.coin-name{color:#eaecef;font-weight:bold}
+.coin-rsi{color:#0ecb81;text-align:center}
+.coin-price{color:#aaa;text-align:right}
+.coin-item.selected .coin-name{color:#fcd535}
+.empty{text-align:center;color:#848e9c;padding:25px;font-size:13px}
+.chart-header{padding:13px;background:#1e2329;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;border-bottom:1px solid #2b3139}
+.chart-name{font-weight:bold;color:#fcd535}
+.chart-time{color:#848e9c;font-size:12px}
+.chart-container{width:100%;height:760px;background:#0b0e14;position:relative}
+#tradingview-chart{width:100%;height:100%;min-height:500px}
+#tradingview-chart .tradingview-widget-container{width:100%;height:100%}
+#tradingview-chart .tradingview-widget-container__widget{width:100%;height:100%}
+.chart-note{padding:10px;color:#848e9c;font-size:12px;border-top:1px solid #2b3139}
+.green{color:#0ecb81;font-weight:bold}
+.red{color:#f6465d;font-weight:bold}
+@media(max-width:850px){
+ .main-layout{grid-template-columns:1fr}
+ .left-panel{order:1}
+ .right-panel{order:2}
+ .coin-list{max-height:300px}
+ .chart-container{height:650px}
+}
+</style>
+</head>
+
+<body>
+
+<div class="top">
+ <div>
+  <h2>⚡ Binance All Coins Scanner — 1H</h2>
+  <p id="status">All USDT Spot Coins | RSI 30-40 | 5-Zone Support Hold (>1% Pump)</p>
+ </div>
+ <button id="scanBtn" onclick="startScanner()">START SCAN ⚡</button>
+</div>
+
+<div class="stats">
+ <span class="stat" id="total">Coins: 0</span>
+ <span class="stat" id="scanned">Scanned: 0</span>
+ <span class="stat" id="signals">Signals: 0</span>
+ <span class="stat" id="time">Time: --</span>
+ <span class="stat" id="errors">Errors: 0</span>
+</div>
+
+<div class="progress"><div id="bar"></div></div>
+
+<div class="main-layout">
+
+ <div class="left-panel">
+  <div class="panel-title">
+   ☰ Coins / RSI
+   <div style="font-size:11px;color:#848e9c;font-weight:normal;margin-top:5px">
+    Coin منتخب کرنے کے لیے کلک کریں
+   </div>
+  </div>
+
+  <div class="coin-list" id="results">
+   <div class="empty">START SCAN دبائیں</div>
+  </div>
+ </div>
+
+ <div class="right-panel">
+  <div class="chart-header">
+   <div>
+    <div class="chart-name" id="chartTitle">TradingView — BTCUSDT</div>
+    <div class="chart-time">Binance Spot | 1 Hour | RSI 14 | Volume Removed</div>
+   </div>
+   <span class="green" id="chartStatus">Loading Chart...</span>
+  </div>
+
+  <div class="chart-container">
+   <div id="tradingview-chart"></div>
+  </div>
+
+  <div class="chart-note">
+   Volume Indicator بند ہے۔ RSI 14 نیچے موجود ہے۔
+   TradingView کے دستیاب ٹولز سے Trend Line، Horizontal Line اور Scale استعمال کریں۔
+  </div>
+ </div>
+
+</div>
+
+<script>
+"use strict";
+
+/* ===============================
+   FAST SCANNER SETTINGS
+================================ */
+
+const API="https://api.binance.com/api/v3";
+const BACKUP_API="https://data-api.binance.vision/api/v3";
+
+const CONCURRENCY=30;
+const LIMIT=100;
+const REQUEST_TIMEOUT=12000;
+
+let scanning=false;
+let selectedCoin="BTCUSDT";
+let signalMap=new Map();
+
+/* HTML ELEMENTS */
+const $=id=>document.getElementById(id);
+
+
+/* ===============================
+   FAST API REQUEST
+================================ */
+
+async function fetchOnce(url){
+
+ const controller=new AbortController();
+
+ const timer=setTimeout(
+  ()=>controller.abort(),
+  REQUEST_TIMEOUT
+ );
+
+ try{
+
+  const response=await fetch(url,{
+   signal:controller.signal,
+   cache:"no-store"
+  });
+
+  if(!response.ok){
+
+   if(response.status===429){
+    await new Promise(resolve=>setTimeout(resolve,800));
+   }
+
+   throw Error("HTTP "+response.status);
+  }
+
+  return await response.json();
+
+ }finally{
+
+  clearTimeout(timer);
+
+ }
+}
+
+
+async function getJSON(path){
+
+ let lastError;
+
+ const servers=[API,BACKUP_API];
+
+ for(const server of servers){
+
+  for(let attempt=0;attempt<2;attempt++){
+
+   try{
+
+    return await fetchOnce(server+path);
+
+   }catch(error){
+
+    lastError=error;
+
+    if(attempt===0){
+     await new Promise(resolve=>setTimeout(resolve,300));
+    }
+
+   }
+
+  }
+
+ }
+
+ throw lastError||Error("API Failed");
+
+}
+
+
+/* ===============================
+   RSI 14
+================================ */
+
+function RSI(closes,p=14){
+
+ if(closes.length<=p)return null;
+
+ let gain=0;
+ let loss=0;
+
+ for(let i=1;i<=p;i++){
+
+  const d=closes[i]-closes[i-1];
+
+  gain+=Math.max(d,0);
+  loss+=Math.max(-d,0);
+
+ }
+
+ let ag=gain/p;
+ let al=loss/p;
+
+ for(let i=p+1;i<closes.length;i++){
+
+  const d=closes[i]-closes[i-1];
+
+  ag=(ag*(p-1)+Math.max(d,0))/p;
+  al=(al*(p-1)+Math.max(-d,0))/p;
+
+ }
+
+ if(al===0)return ag===0?50:100;
+
+ return 100-100/(1+ag/al);
+
+}
+
+
+/* ===============================
+   MAKE CANDLE ZONES
+================================ */
+
+function makeZones(data){
+
+ const out=[];
+
+ for(let i=0;i<data.length;i++){
+
+  const candle=data[i];
+
+  const o=+candle[1];
+  const h=+candle[2];
+  const l=+candle[3];
+  const cl=+candle[4];
+
+  const bodyLow=Math.min(o,cl);
+  const color=cl>=o?"GREEN":"RED";
+
+  let group=out[out.length-1];
+
+  if(!group||group.color!==color){
+
+   out.push({
+
+    color,
+    open:o,
+    close:cl,
+    high:h,
+    low:l,
+    bodyLow,
+
+    startIndex:i,
+    endIndex:i,
+    count:1
+
+   });
+
+  }else{
+
+   group.close=cl;
+   group.high=Math.max(group.high,h);
+   group.low=Math.min(group.low,l);
+   group.bodyLow=Math.min(group.bodyLow,bodyLow);
+
+   group.endIndex=i;
+   group.count++;
+
+  }
+
+ }
+
+ for(const group of out){
+
+  if(group.color==="GREEN"){
+
+   group.pumpPct=
+    (group.high-group.low)/group.low*100;
+
+  }
+
+ }
+
+ return out;
+
+}
+
+
+/* ===============================
+   SCAN ONE COIN
+================================ */
+
+async function scanCoin(pair){
+
+ try{
+
+  const data=await getJSON(
+   `/klines?symbol=${pair}&interval=1h&limit=${LIMIT}`
+  );
+
+  if(!Array.isArray(data)||data.length<50){
+   return null;
+  }
+
+  /* CURRENT CANDLE MUST BE RED */
+
+  const last=data[data.length-1];
+
+  if(+last[4]>=+last[1]){
+   return null;
+  }
+
+
+  /* RSI 30-40 */
+
+  const closes=data.map(c=>+c[4]);
+
+  const rsi=RSI(closes);
+
+  if(rsi===null||rsi<30||rsi>40){
+   return null;
+  }
+
+
+  /* FIVE ZONES */
+
+  const zones=makeZones(data);
+
+  if(zones.length<5){
+   return null;
+  }
+
+  const n=zones.length;
+
+  const z1=zones[n-5];
+  const z2=zones[n-4];
+  const z3=zones[n-3];
+  const z4=zones[n-2];
+  const z5=zones[n-1];
+
+
+  /* ORIGINAL STRATEGY */
+
+  if(
+
+   z1.color==="RED"&&
+
+   z2.color==="GREEN"&&
+   z2.pumpPct>1&&
+
+   z3.color==="RED"&&
+
+   z4.color==="GREEN"&&
+   z4.pumpPct>1&&
+
+   z5.color==="RED"
+
+  ){
+
+   /* SUPPORT LINE */
+
+   const supportBodyLevel=z1.bodyLow;
+
+
+   /* SUPPORT HOLD CHECK */
+
+   for(let i=z2.startIndex;i<=z4.endIndex;i++){
+
+    const o=+data[i][1];
+    const cl=+data[i][4];
+
+    const candleBodyBottom=Math.min(o,cl);
+
+    if(candleBodyBottom<supportBodyLevel){
+
+     return null;
+
+    }
+
+   }
+
+
+   return{
+
+    pair,
+
+    price:closes[closes.length-1],
+
+    rsi,
+
+    firstPump:z2.pumpPct,
+
+    secondPump:z4.pumpPct
+
+   };
+
+  }
+
+ }catch(error){
+
+  throw error;
+
+ }
+
+ return null;
+
+}
+
+
+/* ===============================
+   GET ALL USDT SPOT COINS
+================================ */
+
+async function getAllSpotCoins(){
+
+ const info=await getJSON("/exchangeInfo");
+
+ return info.symbols
+
+  .filter(s=>
+
+   s.status==="TRADING"&&
+   s.quoteAsset==="USDT"&&
+   s.isSpotTradingAllowed===true&&
+   !/(UP|DOWN|BULL|BEAR)USDT$/.test(s.symbol)
+
+  )
+
+  .map(s=>s.symbol);
+
+}
+
+
+/* ===============================
+   TRADINGVIEW CHART
+================================ */
+
+function loadTradingView(pair){
+
+ selectedCoin=pair;
+
+ $("chartTitle").innerText="TradingView — "+pair;
+
+ $("chartStatus").innerText="Loading Chart...";
+
+ const container=$("tradingview-chart");
+
+ container.innerHTML="";
+
+ const wrapper=document.createElement("div");
+
+ wrapper.className="tradingview-widget-container";
+
+ wrapper.style.width="100%";
+ wrapper.style.height="100%";
+
+ const widget=document.createElement("div");
+
+ widget.className="tradingview-widget-container__widget";
+
+ widget.style.width="100%";
+ widget.style.height="100%";
+
+ wrapper.appendChild(widget);
+
+ const script=document.createElement("script");
+
+ script.type="text/javascript";
+
+ script.src=
+ "https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js";
+
+ script.async=true;
+
+ const config={
+
+  autosize:true,
+
+  symbol:"BINANCE:"+pair,
+
+  interval:"60",
+
+  timezone:"Etc/UTC",
+
+  theme:"dark",
+
+  style:"1",
+
+  locale:"en",
+
+  enable_publishing:false,
+
+  allow_symbol_change:true,
+
+  hide_top_toolbar:false,
+
+  hide_side_toolbar:false,
+
+  hide_legend:false,
+
+  hide_volume:true,
+
+  studies:["RSI@tv-basicstudies"],
+
+  withdateranges:true,
+
+  save_image:false,
+
+  details:false,
+
+  hotlist:false,
+
+  calendar:false,
+
+  support_host:"https://www.tradingview.com"
+
+ };
+
+ script.textContent=JSON.stringify(config);
+
+ script.onload=()=>{
+
+  $("chartStatus").innerText=
+   "Chart Ready · RSI 14 · Volume Off";
+
+ };
+
+ script.onerror=()=>{
+
+  $("chartStatus").innerText="Chart Load Error";
+
+ };
+
+ wrapper.appendChild(script);
+
+ container.appendChild(wrapper);
+
+}
+
+
+function selectCoin(pair){
+
+ loadTradingView(pair);
+
+ document.querySelectorAll(".coin-item").forEach(el=>{
+
+  el.classList.toggle(
+   "selected",
+   el.dataset.symbol===pair
+  );
+
+ });
+
+}
+
+
+/* ===============================
+   SHOW SIGNAL
+================================ */
+
+function showSignal(m){
+
+ const row=document.createElement("div");
+
+ row.className="coin-item";
+
+ row.dataset.symbol=m.pair;
+
+ const name=document.createElement("span");
+
+ name.className="coin-name";
+ name.textContent=m.pair;
+
+ const rsi=document.createElement("span");
+
+ rsi.className="coin-rsi";
+ rsi.textContent=m.rsi.toFixed(2);
+
+ const price=document.createElement("span");
+
+ price.className="coin-price";
+
+ price.textContent=
+  Number(m.price).toLocaleString("en-US");
+
+ row.append(name,rsi,price);
+
+ row.addEventListener("click",()=>selectCoin(m.pair));
+
+ if(selectedCoin===m.pair){
+
+  row.classList.add("selected");
+
+ }
+
+ $("results").appendChild(row);
+
+}
+
+
+/* ===============================
+   FAST SCANNER ENGINE
+================================ */
+
+async function startScanner(){
+
+ if(scanning)return;
+
+ scanning=true;
+
+ $("scanBtn").disabled=true;
+ $("scanBtn").textContent="SCANNING...";
+
+ $("results").innerHTML="";
+
+ signalMap.clear();
+
+ $("bar").style.width="0%";
+
+ $("total").innerText="Coins: 0";
+ $("scanned").innerText="Scanned: 0";
+ $("signals").innerText="Signals: 0";
+ $("errors").innerText="Errors: 0";
+ $("time").innerText="Time: --";
+
+ let scanned=0;
+ let found=0;
+ let failed=0;
+
+ const started=Date.now();
+
+ try{
+
+  $("status").innerText=
+   "Binance USDT Spot Coins حاصل ہو رہے ہیں...";
+
+  const pairs=await getAllSpotCoins();
+
+  const totalPairs=pairs.length;
+
+  $("total").innerText="Coins: "+totalPairs;
+
+  let index=0;
+
+
+  /* PARALLEL WORKERS */
+
+  async function worker(){
+
+   while(index<totalPairs){
+
+    const pair=pairs[index++];
+
+    try{
+
+     const result=await scanCoin(pair);
+
+     if(result){
+
+      found++;
+
+      signalMap.set(pair,result);
+
+      /* SHOW SIGNAL IMMEDIATELY */
+
+      showSignal(result);
+
+      $("signals").innerText="Signals: "+found;
+
+     }
+
+    }catch(error){
+
+     failed++;
+
+    }
+
+    scanned++;
+
+    $("scanned").innerText="Scanned: "+scanned;
+
+    $("errors").innerText="Errors: "+failed;
+
+
+    /* FAST PROGRESS UPDATE */
+
+    $("bar").style.width=
+     (scanned/totalPairs*100)+"%";
+
+
+    if(scanned%10===0||scanned===totalPairs){
+
+     $("status").innerText=
+
+      `Scanning ${scanned}/${totalPairs} | Signals: ${found} | Errors: ${failed}`;
+
+    }
+
+   }
+
+  }
+
+
+  /* START 30 PARALLEL WORKERS */
+
+  const workers=Array.from(
+
+   {length:Math.min(CONCURRENCY,totalPairs)},
+
+   ()=>worker()
+
+  );
+
+  await Promise.all(workers);
+
+
+  if(found===0){
+
+   $("results").innerHTML=
+    '<div class="empty">کوئی سگنل نہیں ملا۔</div>';
+
+  }
+
+
+  $("status").innerText=
+
+   `اسکین مکمل: ${scanned}/${totalPairs} Coins | ${found} Signals`;
+
+
+ }catch(error){
+
+  $("status").innerText=
+   "API Error: "+error.message;
+
+ }finally{
+
+  scanning=false;
+
+  $("scanBtn").disabled=false;
+
+  $("scanBtn").textContent="START SCAN ⚡";
+
+  $("time").innerText=
+
+   "Time: "+((Date.now()-started)/1000).toFixed(1)+" sec";
+
+ }
+
+}
+
+
+/* ===============================
+   INITIAL CHART
+================================ */
+
+loadTradingView("BTCUSDT");
+
+</script>
+
+</body>
+</html>
